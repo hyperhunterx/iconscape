@@ -19,8 +19,14 @@ class WallpaperForm : Form
     readonly bool dev;
     Rectangle screen;
     string theme, lastIcons = "";
-    bool shuttingDown, manualPause;
-    int lastPause = -1;
+    bool shuttingDown, manualPause, systemPause, announcedReady;
+    int lastPause = -1, reattachFailures;
+    DateTime nextReattach = DateTime.MinValue;
+
+    /// Raised once the theme page has loaded and said "ready": startup fully succeeded.
+    public event Action Ready;
+    /// Raised when the theme reports it cannot run at all (e.g. no WebGL2); retrying will not help.
+    public event Action<string> Fatal;
 
     /// Raised when the window was destroyed by the system (e.g. Explorer restarted); the owner recreates it.
     public event Action Died;
@@ -72,6 +78,13 @@ class WallpaperForm : Form
         set { manualPause = value; PollForeground(); }
     }
 
+    /// Screen off or session locked: nothing is visible, so stop rendering.
+    public bool SystemPause
+    {
+        get { return systemPause; }
+        set { systemPause = value; PollForeground(); }
+    }
+
     static string PageUrl(string theme) { return "https://iconscape.local/themes/" + theme + "/index.html"; }
 
     public static bool ThemeExists(string theme)
@@ -97,6 +110,7 @@ class WallpaperForm : Form
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.WebMessageReceived += OnWebMessage;
+            core.ProcessFailed += OnProcessFailed;
             core.Navigate(PageUrl(theme));
             iconTimer.Start();
             fgTimer.Start();
@@ -114,19 +128,43 @@ class WallpaperForm : Form
     {
         string msg = null;
         try { msg = a.TryGetWebMessageAsString(); } catch (ArgumentException) { }
-        if (msg == null || !msg.Contains("\"ready\"")) return;
+        if (msg == null) return;
+        if (msg.Contains("\"t\":\"error\""))
+        {
+            Log.Write("theme error: " + msg);
+            if (Fatal != null) Fatal(msg);
+            return;
+        }
+        if (!msg.Contains("\"ready\"")) return;
         lastIcons = "";
         lastPause = -1;
         PollIcons();
         PollForeground();
+        if (!announcedReady) { announcedReady = true; if (Ready != null) Ready(); }
+    }
+
+    /// Renderer crash/hang → reload the page; browser process gone → tear down so the owner recreates us.
+    void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs a)
+    {
+        Log.Write("WebView2 process failed: " + a.ProcessFailedKind);
+        if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            BeginInvoke(new Action(delegate { Fail("browser process exited"); }));
+            return;
+        }
+        if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited
+            || a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+        {
+            BeginInvoke(new Action(Reload));
+        }
     }
 
     /// Pause when the user pauses, or when a maximised / full-screen window hides the desktop anyway.
     void PollForeground()
     {
         if (shuttingDown || web.CoreWebView2 == null) return;
-        bool pause = manualPause;
-        string by = manualPause ? "manual" : "";
+        bool pause = manualPause || systemPause;
+        string by = manualPause ? "manual" : systemPause ? "screen off / locked" : "";
         IntPtr fg = Native.GetForegroundWindow();
         int cloaked = 0;
         if (!pause && fg != IntPtr.Zero && fg != Handle && Native.IsWindowVisible(fg)
@@ -178,21 +216,30 @@ class WallpaperForm : Form
         Log.Write("icons " + rects.Count + " visible=" + visible);
     }
 
+    /// Re-place under the icons. Waits until Explorer's icon layer exists, and backs off (2 s → 10 s) between failures
+    /// so a half-started Explorer is not hammered from the UI thread.
     void Reattach()
     {
-        screen = Screen.PrimaryScreen.Bounds;
+        if (DateTime.UtcNow < nextReattach) return;
         string mode;
-        if (attach.Attach(Handle, screen, out mode))
+        bool ok = IconReader.FindListView() != IntPtr.Zero && attach.Attach(Handle, screen = Screen.PrimaryScreen.Bounds, out mode);
+        if (ok)
         {
-            Log.Write("reattached mode=" + mode + " screen=" + screen);
+            Log.Write("reattached screen=" + screen);
+            reattachFailures = 0;
             lastIcons = "";
+            return;
         }
+        reattachFailures++;
+        nextReattach = DateTime.UtcNow.AddSeconds(Math.Min(10, 2 * reattachFailures));
+        if (reattachFailures == 1 || reattachFailures % 10 == 0) Log.Write("reattach waiting for desktop (attempt " + reattachFailures + ")");
     }
 
     /// Display settings changed: resize to the new primary screen and re-place under the icons.
     public void OnDisplayChanged()
     {
         if (shuttingDown || !IsHandleCreated) return;
+        nextReattach = DateTime.MinValue;
         Reattach();
     }
 

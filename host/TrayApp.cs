@@ -19,8 +19,9 @@ class TrayApp : ApplicationContext
     readonly Control ui;
     readonly System.Windows.Forms.Timer restartTimer;
     readonly List<RegisteredWaitHandle> waits = new List<RegisteredWaitHandle>();
+    readonly PowerWatcher power;
     WallpaperForm wall;
-    bool manualPause, exiting;
+    bool manualPause, exiting, locked;
     int restartTries;
 
     public TrayApp(Settings settings, bool dev, bool quiet, EventWaitHandle exitEvent, EventWaitHandle showEvent)
@@ -45,6 +46,8 @@ class TrayApp : ApplicationContext
         waits.Add(ThreadPool.RegisterWaitForSingleObject(exitEvent, delegate { ui.BeginInvoke(new Action(Exit)); }, null, -1, false));
         waits.Add(ThreadPool.RegisterWaitForSingleObject(showEvent, delegate { ui.BeginInvoke(new Action(ShowRunning)); }, null, -1, false));
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        power = new PowerWatcher(delegate { UpdateSystemPause(); });
 
         StartWallpaper();
         if (!quiet) tray.ShowBalloonTip(3000, "Iconscape", "Deep Space is running behind your icons. Right-click the tray icon for options.", ToolTipIcon.Info);
@@ -56,27 +59,52 @@ class TrayApp : ApplicationContext
         if (IconReader.FindListView() == IntPtr.Zero)
         {
             if (++restartTries <= MaxRestartTries) { restartTimer.Start(); return; }
-            Log.Write("desktop not available after " + MaxRestartTries + " tries");
-            MessageBox.Show("Iconscape could not find the desktop icons. See " + Log.FilePath, "Iconscape");
-            Exit();
+            GiveUp("Iconscape could not find the desktop icons.");
             return;
         }
-        restartTries = 0;
         string theme = WallpaperForm.ThemeExists(settings.Theme) ? settings.Theme : "deep-space";
-        wall = new WallpaperForm(theme, dev);
-        wall.ManualPause = manualPause;
-        wall.Died += delegate { ui.BeginInvoke(new Action(ScheduleRestart)); };
-        wall.Failed += delegate(string msg) { ui.BeginInvoke(new Action(ScheduleRestart)); };
-        wall.Show();
+        var w = new WallpaperForm(theme, dev);
+        wall = w;
+        w.ManualPause = manualPause;
+        w.SystemPause = SystemPaused();
+        // Only a page that actually loaded counts as success; failures keep counting toward the give-up limit.
+        w.Ready += delegate { restartTries = 0; };
+        w.Died += delegate { ui.BeginInvoke(new Action(delegate { w.Dispose(); ScheduleRestart(w); })); };
+        w.Failed += delegate(string msg) { ui.BeginInvoke(new Action(delegate { ScheduleRestart(w); })); };
+        w.Fatal += delegate(string msg) { ui.BeginInvoke(new Action(delegate { GiveUp("The Deep Space theme cannot run on this PC: " + msg); })); };
+        w.Show();
     }
 
-    void ScheduleRestart()
+    void ScheduleRestart(WallpaperForm dead)
+    {
+        if (exiting || dead != wall) return;
+        wall = null;
+        if (++restartTries > MaxRestartTries) { GiveUp("Iconscape kept failing to start."); return; }
+        Log.Write("recreating wallpaper window (attempt " + restartTries + ")");
+        restartTimer.Start();
+    }
+
+    void GiveUp(string message)
     {
         if (exiting) return;
-        wall = null;
-        Log.Write("recreating wallpaper window");
-        if (++restartTries > MaxRestartTries) { Exit(); return; }
-        restartTimer.Start();
+        Log.Write("giving up: " + message);
+        Exit();
+        MessageBox.Show(message + "\n\nLog: " + Log.FilePath, "Iconscape", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) locked = true;
+        else if (e.Reason == SessionSwitchReason.SessionUnlock) locked = false;
+        else return;
+        ui.BeginInvoke(new Action(UpdateSystemPause));
+    }
+
+    bool SystemPaused() { return locked || !power.DisplayOn; }
+
+    void UpdateSystemPause()
+    {
+        if (wall != null && !wall.IsShuttingDown) wall.SystemPause = SystemPaused();
     }
 
     void OnDisplayChanged(object sender, EventArgs e)
@@ -172,6 +200,8 @@ class TrayApp : ApplicationContext
         exiting = true;
         restartTimer.Stop();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        power.Dispose();
         foreach (var w in waits) w.Unregister(null);
         if (wall != null) wall.Shutdown();
         tray.Visible = false;

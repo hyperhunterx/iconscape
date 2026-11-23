@@ -1,4 +1,5 @@
-import { connectHost } from '../shared/host-link.js';
+import { connectHost, reportError } from '../shared/host-link.js';
+import { stepQuality, INITIAL_QUALITY } from './scene/quality.js';
 import { buildLayout } from './scene/layout.js';
 import { assignSeeds } from './scene/identity.js';
 import { loadBodies, saveBodies } from './scene/persist.js';
@@ -20,18 +21,28 @@ const bgSeed = (() => {
 })();
 
 const glCanvas = document.getElementById('gl');
-const renderer = createSpaceRenderer(glCanvas);
+let renderer;
+try {
+  renderer = createSpaceRenderer(glCanvas);
+} catch (e) {
+  reportError('renderer: ' + e.message);
+  throw e;
+}
 const sprites = createSprites(document.getElementById('sprites'));
 
+// GPU reset (driver update, sleep/resume): reload the page; seeds persist, so the scene comes back identical.
+glCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setTimeout(() => location.reload(), 3000); });
+glCanvas.addEventListener('webglcontextrestored', () => location.reload());
+
 let icons = [];
-let quality = 1;
+let qs = INITIAL_QUALITY;
 let target = null;
 let from = null;
 let changedAt = 0;
 let saved = loadBodies(store);
 
 const view = () => ({ w: innerWidth, h: innerHeight });
-const scale = () => (devicePixelRatio || 1) * quality;
+const scale = () => (devicePixelRatio || 1) * qs.quality;
 
 function relayout() {
   const built = buildLayout(icons, view());
@@ -62,7 +73,7 @@ function resize() {
 }
 
 let raf = 0, last = 0, paused = false;
-const stats = { frames: 0, since: 0, slowSince: 0 };
+const stats = { frames: 0, since: 0 };
 const readout = DEV ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'readout' }) : null;
 
 function frame(now) {
@@ -79,13 +90,13 @@ function frame(now) {
   autoQuality(now, gap);
 }
 
-/** If we can't hold ~22 fps for 2 s, render at 75% resolution. */
 function autoQuality(now, gap) {
   stats.frames++;
-  if (gap > 45 && gap < 500) { if (!stats.slowSince) stats.slowSince = now; } else stats.slowSince = 0;
-  if (quality === 1 && stats.slowSince && now - stats.slowSince > 2000) { quality = 0.75; resize(); }
+  const before = qs.quality;
+  qs = stepQuality(qs, now, gap);
+  if (qs.quality !== before) resize();
   if (readout && now - stats.since > 1000) {
-    readout.textContent = `${stats.frames} fps · scale ${quality} · ${glCanvas.width}×${glCanvas.height}`;
+    readout.textContent = `${stats.frames} fps · scale ${qs.quality} · ${glCanvas.width}×${glCanvas.height}`;
     stats.frames = 0; stats.since = now;
   }
 }

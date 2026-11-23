@@ -18,6 +18,14 @@ export function sampleIcons(view) {
   return out;
 }
 
+/** Tells the host the theme cannot run (e.g. no WebGL2), so it can log it and stop retrying. */
+export function reportError(message) {
+  const msg = JSON.stringify({ t: 'error', msg: String(message) });
+  if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(msg);
+  else if (window.parent !== window) window.parent.postMessage(msg, '*');
+  console.error(message);
+}
+
 /** Wires a theme page to the Windows host (WebView2) or the dev harness (parent iframe). */
 export function connectHost({ onIcons, onPause }) {
   const webview = window.chrome && window.chrome.webview;

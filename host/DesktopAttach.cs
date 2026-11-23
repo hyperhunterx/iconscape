@@ -108,6 +108,7 @@ class DesktopAttach : IDisposable
     public bool StillValid()
     {
         if (!Native.IsWindow(parent) || !Native.IsWindow(progman)) return false;
+        if (Native.GetParent(self) != parent) return false;
         if (raised) return Native.IsWindow(defView) && Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) == defView;
         return true;
     }
