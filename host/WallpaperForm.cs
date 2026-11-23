@@ -15,11 +15,12 @@ class WallpaperForm : Form
     readonly WebView2 web;
     readonly DesktopAttach attach = new DesktopAttach();
     readonly IconReader reader = new IconReader();
-    readonly Timer iconTimer;
+    readonly Timer iconTimer, fgTimer;
     readonly bool dev;
     Rectangle screen;
     string theme, lastIcons = "";
-    bool shuttingDown;
+    bool shuttingDown, manualPause;
+    int lastPause = -1;
 
     /// Raised when the window was destroyed by the system (e.g. Explorer restarted); the owner recreates it.
     public event Action Died;
@@ -60,6 +61,15 @@ class WallpaperForm : Form
         iconTimer = new Timer();
         iconTimer.Interval = 400;
         iconTimer.Tick += delegate { PollIcons(); };
+        fgTimer = new Timer();
+        fgTimer.Interval = 1000;
+        fgTimer.Tick += delegate { PollForeground(); };
+    }
+
+    public bool ManualPause
+    {
+        get { return manualPause; }
+        set { manualPause = value; PollForeground(); }
     }
 
     static string PageUrl(string theme) { return "https://iconscape.local/themes/" + theme + "/index.html"; }
@@ -89,6 +99,7 @@ class WallpaperForm : Form
             core.WebMessageReceived += OnWebMessage;
             core.Navigate(PageUrl(theme));
             iconTimer.Start();
+            fgTimer.Start();
             Log.Write("WebView2 ready " + core.Environment.BrowserVersionString + " root=" + Root);
         }
         catch (Exception ex)
@@ -105,11 +116,38 @@ class WallpaperForm : Form
         try { msg = a.TryGetWebMessageAsString(); } catch (ArgumentException) { }
         if (msg == null || !msg.Contains("\"ready\"")) return;
         lastIcons = "";
+        lastPause = -1;
         PollIcons();
-        OnPageReady();
+        PollForeground();
     }
 
-    protected virtual void OnPageReady() { }
+    /// Pause when the user pauses, or when a maximised / full-screen window hides the desktop anyway.
+    void PollForeground()
+    {
+        if (shuttingDown || web.CoreWebView2 == null) return;
+        bool pause = manualPause;
+        string by = manualPause ? "manual" : "";
+        IntPtr fg = Native.GetForegroundWindow();
+        int cloaked = 0;
+        if (!pause && fg != IntPtr.Zero && fg != Handle && Native.IsWindowVisible(fg)
+            && (Native.DwmGetWindowAttribute(fg, 14, out cloaked, 4) != 0 || cloaked == 0))
+        {
+            string c = Native.ClassOf(fg);
+            if (c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd" && c != "Shell_SecondaryTrayWnd")
+            {
+                Native.RECT wr;
+                Native.GetWindowRect(fg, out wr);
+                bool covers = wr.Left <= screen.Left && wr.Top <= screen.Top && wr.Right >= screen.Right && wr.Bottom >= screen.Bottom;
+                int cx = (wr.Left + wr.Right) / 2, cy = (wr.Top + wr.Bottom) / 2;
+                if (screen.Contains(cx, cy) && (covers || Native.IsZoomed(fg))) { pause = true; by = c; }
+            }
+        }
+        int p = pause ? 1 : 0;
+        if (p == lastPause) return;
+        lastPause = p;
+        Post("{\"t\":\"pause\",\"v\":" + (pause ? "true" : "false") + "}");
+        Log.Write("pause " + (pause ? "true" : "false") + (by == "" ? "" : " by " + by));
+    }
 
     void PollIcons()
     {
@@ -177,11 +215,14 @@ class WallpaperForm : Form
         if (web.CoreWebView2 != null) web.CoreWebView2.Reload();
     }
 
+    /// Raised when startup failed; the owner decides whether to retry or tell the user.
+    public event Action<string> Failed;
+
     void Fail(string msg)
     {
         Log.Write(msg);
-        MessageBox.Show(msg + "\n\nLog: " + Log.FilePath, "Iconscape", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Shutdown();
+        if (Failed != null) Failed(msg);
     }
 
     /// Clean exit: stop polling, tear down WebView, unparent so Explorer repaints the normal wallpaper.
@@ -190,6 +231,7 @@ class WallpaperForm : Form
         if (shuttingDown) return;
         shuttingDown = true;
         iconTimer.Stop();
+        fgTimer.Stop();
         reader.Dispose();
         try { web.Dispose(); } catch (Exception ex) { Log.Write("webview dispose: " + ex.Message); }
         if (IsHandleCreated) { attach.Detach(); Hide(); }
@@ -202,6 +244,7 @@ class WallpaperForm : Form
     protected override void OnHandleDestroyed(EventArgs e)
     {
         iconTimer.Stop();
+        fgTimer.Stop();
         attach.Dispose();
         reader.Dispose();
         base.OnHandleDestroyed(e);
