@@ -4,6 +4,7 @@ import { assignSeeds } from './scene/identity.js';
 import { loadBodies, saveBodies } from './scene/persist.js';
 import { tweenLayout } from './scene/tween.js';
 import { createSpaceRenderer } from './render/space-renderer.js';
+import { createSprites } from './render/sprites.js';
 
 const BODY_MS = 800, SUN_MS = 1500, FRAME_MS = 1000 / 30;
 const DEV = new URLSearchParams(location.search).has('dev');
@@ -20,8 +21,7 @@ const bgSeed = (() => {
 
 const glCanvas = document.getElementById('gl');
 const renderer = createSpaceRenderer(glCanvas);
-const listeners = { layout: [], frame: [] };
-export const scene = { on: (ev, fn) => listeners[ev].push(fn) };
+const sprites = createSprites(document.getElementById('sprites'));
 
 let icons = [];
 let quality = 1;
@@ -43,7 +43,9 @@ function relayout() {
   changedAt = performance.now();
   saveBodies(store, target.bodies);
   renderer.setIconMask(icons);
-  listeners.layout.forEach((fn) => fn(target, from));
+  const before = new Set(from.bodies.map((b) => b.id)), after = new Set(target.bodies.map((b) => b.id));
+  for (const b of target.bodies) if (!before.has(b.id) && b.kind !== 'horizon') sprites.burst(b.x, b.y, b.r, true);
+  for (const b of from.bodies) if (!after.has(b.id) && b.kind !== 'horizon') sprites.burst(b.x, b.y, b.r, false);
 }
 
 function current(now) {
@@ -71,7 +73,8 @@ function frame(now) {
   const L = current(now);
   if (L) {
     renderer.render(L, now / 1000);
-    listeners.frame.forEach((fn) => fn(L, Math.min(gap, 100) / 1000, now / 1000));
+    sprites.update(L, icons, Math.min(gap, 100) / 1000, now / 1000);
+    sprites.draw(scale());
   }
   autoQuality(now, gap);
 }
