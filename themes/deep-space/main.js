@@ -1,0 +1,100 @@
+import { connectHost } from '../shared/host-link.js';
+import { buildLayout } from './scene/layout.js';
+import { assignSeeds } from './scene/identity.js';
+import { loadBodies, saveBodies } from './scene/persist.js';
+import { tweenLayout } from './scene/tween.js';
+import { createSpaceRenderer } from './render/space-renderer.js';
+
+const BODY_MS = 800, SUN_MS = 1500, FRAME_MS = 1000 / 30;
+const DEV = new URLSearchParams(location.search).has('dev');
+
+const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+const store = storage || { getItem: () => null, setItem: () => {} };
+const bgSeed = (() => {
+  const v = Number(store.getItem('iconscape.deep-space.bgseed'));
+  if (Number.isFinite(v) && v > 0) return v;
+  const s = Math.random() * 0.98 + 0.01;
+  try { store.setItem('iconscape.deep-space.bgseed', String(s)); } catch { /* ignore */ }
+  return s;
+})();
+
+const glCanvas = document.getElementById('gl');
+const renderer = createSpaceRenderer(glCanvas);
+const listeners = { layout: [], frame: [] };
+export const scene = { on: (ev, fn) => listeners[ev].push(fn) };
+
+let icons = [];
+let quality = 1;
+let target = null;
+let from = null;
+let changedAt = 0;
+let saved = loadBodies(store);
+
+const view = () => ({ w: innerWidth, h: innerHeight });
+const scale = () => (devicePixelRatio || 1) * quality;
+
+function relayout() {
+  const built = buildLayout(icons, view());
+  const prev = target ? target.bodies : saved;
+  built.bodies = assignSeeds(prev, built.bodies);
+  from = target ? current(performance.now()) : { bodies: [], sun: built.sun, view: built.view };
+  from.bodies = from.bodies.filter((b) => !b.leaving || b.r > 0.5);
+  target = built;
+  changedAt = performance.now();
+  saveBodies(store, target.bodies);
+  renderer.setIconMask(icons);
+  listeners.layout.forEach((fn) => fn(target, from));
+}
+
+function current(now) {
+  if (!target) return null;
+  const t = now - changedAt;
+  if (t >= SUN_MS) return target;
+  return tweenLayout(from, target, t / BODY_MS, t / SUN_MS);
+}
+
+function resize() {
+  const k = scale();
+  renderer.resize(Math.round(innerWidth * k), Math.round(innerHeight * k), k, bgSeed);
+  if (target) relayout();
+}
+
+let raf = 0, last = 0, paused = false;
+const stats = { frames: 0, since: 0, slowSince: 0 };
+const readout = DEV ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'readout' }) : null;
+
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  const gap = now - last;
+  if (gap < FRAME_MS - 1) return;
+  last = now;
+  const L = current(now);
+  if (L) {
+    renderer.render(L, now / 1000);
+    listeners.frame.forEach((fn) => fn(L, Math.min(gap, 100) / 1000, now / 1000));
+  }
+  autoQuality(now, gap);
+}
+
+/** If we can't hold ~22 fps for 2 s, render at 75% resolution. */
+function autoQuality(now, gap) {
+  stats.frames++;
+  if (gap > 45 && gap < 500) { if (!stats.slowSince) stats.slowSince = now; } else stats.slowSince = 0;
+  if (quality === 1 && stats.slowSince && now - stats.slowSince > 2000) { quality = 0.75; resize(); }
+  if (readout && now - stats.since > 1000) {
+    readout.textContent = `${stats.frames} fps · scale ${quality} · ${glCanvas.width}×${glCanvas.height}`;
+    stats.frames = 0; stats.since = now;
+  }
+}
+
+function setPaused(p) {
+  if (p === paused) return;
+  paused = p;
+  if (paused) cancelAnimationFrame(raf);
+  else { last = 0; raf = requestAnimationFrame(frame); }
+}
+
+resize();
+addEventListener('resize', resize);
+connectHost({ onIcons: (r) => { icons = r; relayout(); }, onPause: setPaused });
+raf = requestAnimationFrame(frame);

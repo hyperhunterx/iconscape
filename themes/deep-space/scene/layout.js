@@ -80,7 +80,7 @@ export function buildLayout(rects, view) {
   for (let i = 0; i < 3; i++) {
     const avoid = [...bodies, { x: sun.x, y: sun.y, r: sun.r + 120 }, ...distant];
     const spot = bestPoint(view, 40, (x, y) => Math.min(edgeDist(x, y, view), discDist(x, y, avoid)));
-    const r = Math.min(spot.s * 0.45, maxR);
+    const r = Math.min(spot.s * 0.45, maxR * [1, 0.72, 0.5][i]);
     if (r < 24) break;
     distant.push({ id: '', seed: 0, icons: [], kind: 'distant', x: spot.x, y: spot.y, r });
   }

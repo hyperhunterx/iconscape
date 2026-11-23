@@ -17,10 +17,8 @@ function intersectionArea(a, b) {
   return r1 * (alpha - Math.sin(2 * alpha) / 2) + r2 * (beta - Math.sin(2 * beta) / 2);
 }
 
-const group = (kind) => (kind === 'horizon' ? 'planet' : kind);
-
 function matchScore(p, n) {
-  if (group(p.kind) !== group(n.kind)) return 0;
+  if (p.kind !== n.kind) return 0;
   if (n.kind === 'distant') {
     const d = Math.hypot(p.x - n.x, p.y - n.y);
     return d <= 2 * n.r ? 1 / (1 + d) : 0;

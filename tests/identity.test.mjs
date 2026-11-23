@@ -27,6 +27,13 @@ test('a new far-away moon gets a fresh id', () => {
   assert.ok(ids.includes(moonsOf(first)[0].id));
 });
 
+test('a horizon planet never morphs into a regular planet', () => {
+  const horizon = { id: 'b1', kind: 'horizon', x: -900, y: 400, r: 1500, seed: 0.3, icons: [] };
+  const planet = { id: '', kind: 'planet', x: 300, y: 300, r: 200, seed: 0, icons: [] };
+  const [next] = assignSeeds([horizon], [planet]);
+  assert.notEqual(next.id, 'b1');
+});
+
 test('every assigned body has a unique non-empty id', () => {
   const bodies = assignSeeds([], buildLayout([icon(100, 100), icon(700, 400)], USER_VIEW).bodies);
   const ids = bodies.map((b) => b.id);

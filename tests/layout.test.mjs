@@ -32,6 +32,11 @@ test('user desktop gets 2-3 distant worlds clear of the horizon and sun', () => 
   }
 });
 
+test('distant worlds shrink in turn so they do not look cloned', () => {
+  const d = distant(buildLayout([], USER_VIEW));
+  for (let i = 1; i < d.length; i++) assert.ok(d[i].r < d[i - 1].r * 0.9, `r ${d[i].r} vs ${d[i - 1].r}`);
+});
+
 test('three tight icons in the middle make a planet', () => {
   const L = buildLayout([icon(700, 400), icon(776, 400), icon(700, 488)], USER_VIEW);
   const b = iconBodies(L);
