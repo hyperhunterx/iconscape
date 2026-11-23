@@ -1,0 +1,5 @@
+host/bin/
+host/lib/
+node_modules/
+.superpowers/
+.playwright-mcp/

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Iconscape dev harness</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font: 12px system-ui, sans-serif; }
+  #theme { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #desk { position: fixed; inset: 0; pointer-events: none; }
+  .icon { position: absolute; width: 75px; height: 54px; pointer-events: auto; cursor: grab; user-select: none;
+          display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .icon i { width: 32px; height: 28px; border-radius: 4px; background: linear-gradient(#ffd766, #e3a92b); }
+  .icon:nth-child(3n) i { background: linear-gradient(#7cc4ff, #2b7be3); }
+  .icon:nth-child(4n) i { background: linear-gradient(#f2f2f2, #b9c2cc); }
+  .icon b { color: #fff; font-weight: 400; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
+  .icon.dragging { cursor: grabbing; opacity: .8; }
+  #bar { position: fixed; right: 12px; bottom: 12px; display: flex; gap: 6px; z-index: 2; }
+  #bar button { background: #1b1d2bcc; color: #dfe3ff; border: 1px solid #3a3f63; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<iframe id="theme" title="theme"></iframe>
+<div id="desk"></div>
+<div id="bar">
+  <button data-act="user">User layout</button>
+  <button data-act="scatter">Scattered</button>
+  <button data-act="empty">Empty</button>
+  <button data-act="add">+ icon</button>
+  <button data-act="remove">− icon</button>
+  <button data-act="pause">Pause</button>
+</div>
+<script type="module" src="./harness.js"></script>
+</body>
+</html>
