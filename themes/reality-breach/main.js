@@ -1,9 +1,12 @@
 import { connectHost, reportError } from '../shared/host-link.js';
 import { createEvents } from './scene/events.js';
+import { createChaos } from './scene/chaos.js';
 import { createSkin } from './render/skin.js';
 import { createEffects } from './render/effects.js';
 
 const FRAME_MS = 1000 / 30;
+// ?dev=1 runs the waiting times ten times faster, so you can see everything without sitting still.
+const SPEED = new URLSearchParams(location.search).has('dev') ? 10 : 1;
 
 const skinCanvas = document.getElementById('skin');
 let skin;
@@ -15,6 +18,7 @@ try {
 }
 const effects = createEffects(document.getElementById('fx'));
 const events = createEvents();
+const chaos = createChaos(Math.random, SPEED);
 
 skinCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); setTimeout(() => location.reload(), 3000); });
 
@@ -37,8 +41,11 @@ function frame(now) {
   last = now;
   time += Math.min(gap, 100) / 1000;
   const tears = events.tears(time);
-  skin.render(time, tears);
-  effects.draw(time, tears, events.slams(time));
+  chaos.update(time, icons, { w: innerWidth, h: innerHeight });
+  const wild = chaos.state();
+  skin.render(time, tears, wild.press);
+  // Must follow skin.render in the same task: the shatter copies the skin canvas.
+  effects.draw(time, tears, events.slams(time), wild, skinCanvas);
 }
 
 function setPaused(p) {
@@ -53,7 +60,7 @@ addEventListener('resize', resize);
 connectHost({
   onIcons: (rects) => {
     icons = rects;
-    events.setIcons(rects, time, { w: innerWidth, h: innerHeight });
+    if (events.setIcons(rects, time, { w: innerWidth, h: innerHeight })) chaos.disturb(time);
     skin.setIcons(rects);
     effects.setIcons(rects);
   },

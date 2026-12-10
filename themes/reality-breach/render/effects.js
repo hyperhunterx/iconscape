@@ -1,17 +1,10 @@
 // 2D layer: nail glows, rips, tentacles, stitches.
 
+import { rng, glowStroke } from './draw.js';
+import { createWild } from './wild.js';
+
 const TAU = Math.PI * 2;
 const RADIUS = 80;
-
-function rng(seed) {
-  let s = Math.floor(seed * 4294967296) >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Jagged wound, longer along one axis. Returns points for a given openness. */
 function wound(tear) {
@@ -38,14 +31,6 @@ function trace(ctx, points) {
   ctx.beginPath();
   points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   ctx.closePath();
-}
-
-function glowStroke(ctx, rgb, width, alpha) {
-  for (const [w, a] of [[width * 6, 0.12], [width * 3, 0.25], [width, 1]]) {
-    ctx.lineWidth = w;
-    ctx.strokeStyle = `rgba(${rgb},${a * alpha})`;
-    ctx.stroke();
-  }
 }
 
 function blast(ctx, tear) {
@@ -185,12 +170,14 @@ export function createEffects(canvas) {
   const ctx = canvas.getContext('2d');
   const nails = document.createElement('canvas');
   const nctx = nails.getContext('2d');
+  const wild = createWild();
   let view = { w: 1, h: 1 }, dpr = 1;
 
   return {
     resize(next, ratio) {
       view = next;
       dpr = ratio;
+      wild.resize(next, ratio);
       for (const c of [canvas, nails]) {
         c.width = Math.max(1, Math.round(next.w * ratio));
         c.height = Math.max(1, Math.round(next.h * ratio));
@@ -198,6 +185,7 @@ export function createEffects(canvas) {
     },
     /** The glow around each nail is drawn once and reused. */
     setIcons(icons) {
+      wild.setIcons(icons);
       nctx.setTransform(1, 0, 0, 1, 0, 0);
       nctx.clearRect(0, 0, nails.width, nails.height);
       nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -211,7 +199,7 @@ export function createEffects(canvas) {
         nctx.fillRect(x - 52, y - 52, 104, 104);
       }
     },
-    draw(time, tears, slams) {
+    draw(time, tears, slams, state, skin) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 1.4);
@@ -219,6 +207,7 @@ export function createEffects(canvas) {
       ctx.globalAlpha = 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.lineJoin = 'round';
+      wild.under(ctx, time, state);
       for (const tear of tears) {
         const shape = wound(tear);
         blast(ctx, tear);
@@ -227,6 +216,7 @@ export function createEffects(canvas) {
         stitches(ctx, tear, shape);
       }
       for (const s of slams) slam(ctx, s);
+      wild.over(ctx, state, skin);
     },
   };
 }

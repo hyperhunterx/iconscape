@@ -71,15 +71,17 @@ export function createEvents(random = Math.random) {
     setIcons(icons, now, view) {
       const old = prev;
       prev = icons;
-      if (!old) return;
+      if (!old) return false;
       const { removed, added } = diffIcons(old, icons);
-      if (removed.length > MAX_CHANGES || added.length > MAX_CHANGES) return;
+      if (!removed.length && !added.length) return false;
+      if (removed.length > MAX_CHANGES || added.length > MAX_CHANGES) return true;
       for (const r of removed) {
         const at = centre(r);
         tears.push({ ...at, born: now, seed: random(), angles: pickDirections(at, icons, view) });
       }
       for (const r of added) slams.push({ ...centre(r), born: now, seed: random() });
       tears = tears.slice(-4);
+      return true;
     },
     tears(now) {
       tears = tears.filter((t) => now - t.born < TEAR_LIFE);

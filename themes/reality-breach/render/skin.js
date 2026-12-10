@@ -17,6 +17,9 @@ uniform float u_time;
 uniform sampler2D u_mask;
 uniform vec3 u_body[${SEGMENTS}];
 uniform vec4 u_tear[4];
+uniform sampler2D u_shapes;   // red = hand, green = face
+uniform vec4 u_press;         // x, y, size, strength
+uniform vec2 u_pressInfo;     // 0 hand / 1 face, rotation
 out vec4 colour;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -39,11 +42,20 @@ float creature(vec2 p) {
   }
   return pow(h, 0.25) * 100.0;
 }
+float press(vec2 p) {
+  if (u_press.w <= 0.0) return 0.0;
+  float c = cos(u_pressInfo.y), s = sin(u_pressInfo.y);
+  vec2 q = mat2(c, -s, s, c) * (p - u_press.xy) / u_press.z + 0.5;
+  if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
+  vec2 t = texture(u_shapes, q).rg;
+  return mix(t.r, t.g, u_pressInfo.x) * u_press.w;
+}
 float height(vec2 p) {
   vec3 m = texture(u_mask, p / u_view).rgb;
   float breath = 1.0 + 0.12 * sin(u_time * 0.9);
   float h = fbm(p / 240.0 + vec2(u_time * 0.025, -u_time * 0.017)) * 70.0 * breath;
   h += creature(p) * breath;
+  h += press(p) * 58.0;
   h *= 1.0 - 0.75 * m.r;
   h += m.b * 9.0 - m.g * 22.0;
   for (int i = 0; i < 4; i++) {
@@ -79,6 +91,8 @@ void main() {
   c += vec3(1.0, 0.36, 0.08) * thin * (0.10 + 0.75 * vein) * beat;
   c += vec3(0.36, 0.14, 0.75) * vein * (1.0 - thin) * 0.20 * beat;
 
+  c += (vec3(0.30, 0.10, 0.42) + vec3(0.25, 0.14, 0.05) * diffuse) * press(p) * 0.45 * (0.35 + diffuse);
+
   for (int i = 0; i < 4; i++) {
     float d = distance(p, u_tear[i].xy);
     c += vec3(1.0, 0.42, 0.14) * u_tear[i].w * exp(-d / 190.0) * (0.4 + 0.6 * diffuse);
@@ -110,6 +124,52 @@ function bodyAt(t, view) {
   return out;
 }
 
+/** A hand and a face as soft height maps, drawn once. */
+function pressShapes() {
+  const size = 256;
+  const layer = (draw) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, size, size);
+    g.filter = 'blur(4px)';
+    draw(g);
+    return c;
+  };
+  const oval = (g, x, y, rx, ry, shade, turn = 0) => {
+    g.fillStyle = shade;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2);
+    g.fill();
+  };
+  const hand = layer((g) => {
+    g.strokeStyle = '#d00';
+    g.lineCap = 'round';
+    for (const [x1, y1, x2, y2, w] of [[98, 150, 40, 120, 26], [105, 135, 82, 44, 22], [126, 130, 126, 26, 23],
+      [147, 135, 170, 46, 22], [160, 152, 214, 92, 19]]) {
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.stroke();
+    }
+    oval(g, 128, 168, 48, 52, '#f00');
+  });
+  const face = layer((g) => {
+    oval(g, 128, 128, 72, 100, '#090');
+    oval(g, 128, 92, 62, 18, '#0c0');           // brow
+    oval(g, 99, 112, 20, 13, '#030', 0.2);      // eye sockets
+    oval(g, 157, 112, 20, 13, '#030', -0.2);
+    oval(g, 128, 134, 11, 34, '#0f0');          // nose
+    oval(g, 128, 186, 27, 25, '#0d0');          // lips
+    oval(g, 128, 187, 17, 17, '#010');          // screaming mouth
+  });
+  hand.getContext('2d').globalCompositeOperation = 'lighter';
+  hand.getContext('2d').drawImage(face, 0, 0);
+  return hand;
+}
+
 export function createSkin(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
   if (!gl) throw new Error('WebGL2 is not available');
@@ -120,12 +180,20 @@ export function createSkin(canvas) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
 
-  const at = Object.fromEntries(['u_view', 'u_pixels', 'u_time', 'u_body', 'u_tear']
+  const at = Object.fromEntries(['u_view', 'u_pixels', 'u_time', 'u_body', 'u_tear', 'u_mask', 'u_shapes', 'u_press', 'u_pressInfo']
     .map((n) => [n, gl.getUniformLocation(program, n)]));
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
-    [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const makeTexture = (unit) => {
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  };
+  makeTexture(1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pressShapes());
+  makeTexture(0);   // unit 0 stays active: setIcons uploads the mask into it
+  gl.uniform1i(at.u_mask, 0);
+  gl.uniform1i(at.u_shapes, 1);
 
   const mask = document.createElement('canvas');
   const ctx = mask.getContext('2d');
@@ -186,7 +254,9 @@ export function createSkin(canvas) {
       canvas.height = Math.max(1, Math.round(next.h * dpr * SCALE));
       gl.viewport(0, 0, canvas.width, canvas.height);
     },
-    render(time, tears) {
+    render(time, tears, press) {
+      gl.uniform4f(at.u_press, press?.x ?? 0, press?.y ?? 0, press?.size ?? 1, press?.strength ?? 0);
+      gl.uniform2f(at.u_pressInfo, press?.kind === 'face' ? 1 : 0, press?.turn ?? 0);
       tearData.fill(0);
       tears.forEach((t, i) => tearData.set([t.x, t.y, Math.max(0, t.open), t.flash], i * 4));
       gl.uniform2f(at.u_view, view.w, view.h);
