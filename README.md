@@ -40,12 +40,9 @@ The dev page shows the theme under fake icons you can drag. Buttons switch betwe
 
 ## Add a theme
 
-1. Create `themes/<id>/theme.json` → `{ "id": "<id>", "name": "My Theme", "page": "index.html" }`.
-2. In `themes/<id>/index.html`, import `connectHost` from `../shared/host-link.js`:
-   ```js
-   connectHost({ onIcons: (rects) => {/* CSS-px {x,y,w,h} */}, onPause: (paused) => {} });
-   ```
-3. It shows up in the tray's **Theme** menu automatically.
+A theme is just a web page in `themes/<id>/`. It receives the icon positions and draws whatever it likes around them. New themes show up in the tray's **Theme** menu automatically.
+
+See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the full step-by-step guide: setup, the theme contract, the rules every theme should follow, and how to send a pull request.
 
 ## How it works
 
@@ -58,3 +55,7 @@ The dev page shows the theme under fake icons you can drag. Buttons switch betwe
   - a 2D sprite layer (comets, ships, dust, bursts)
 
 Inspired by [Deskland](https://github.com/BLEZZ0102/Deskland). No code was copied.
+
+## License
+
+Copyright © 2026 hyperhunterx. All rights reserved. The source is public so you can read it and contribute themes through pull requests.
